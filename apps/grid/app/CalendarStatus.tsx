@@ -86,6 +86,9 @@ export default function CalendarStatus() {
               {s.last_error && (
                 <p role="alert">
                   <span className="font-medium">Last error:</span> {s.last_error}
+                  {s.last_error.includes("tasks_scope_missing") && (
+                    <span className="block text-ink/70">Routines are waiting: Microsoft To Do needs the Tasks.ReadWrite permission on the Microsoft app, then Reconnect below.</span>
+                  )}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">

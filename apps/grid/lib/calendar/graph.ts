@@ -7,14 +7,15 @@ import { WEEKDAYS, type Upsert } from "./validate";
  * reached from here, so the mapping below is the part that is proven.
  *
  * - **Personal accounts only:** the `consumers` endpoint, scopes
- *   `Calendars.ReadWrite offline_access`.
+ *   `Calendars.ReadWrite Tasks.ReadWrite offline_access`. Routines go to Microsoft To Do
+ *   (`/me/todo/lists`), which Microsoft documents for personal accounts with `Tasks.ReadWrite`.
  * - **Nothing here logs or returns a Graph message.** A failure is reduced to
  *   `GraphError(status, code)`: the message of a Graph error can quote the event.
  */
 export const AUTHORIZE_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 export const TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 export const GRAPH = "https://graph.microsoft.com/v1.0";
-export const SCOPES = "Calendars.ReadWrite offline_access";
+export const SCOPES = "Calendars.ReadWrite Tasks.ReadWrite offline_access";
 
 /**
  * Graph's name for America/Denver (it knows Windows names for certain, and this
@@ -133,11 +134,11 @@ async function call(f: FetchLike, url: string, init: RequestInit): Promise<Respo
 
 export type Tokens = { accessToken: string; refreshToken: string };
 
-async function tokenRequest(f: FetchLike, c: Credentials, params: Record<string, string>): Promise<Tokens> {
+async function tokenRequest(f: FetchLike, c: Credentials, params: Record<string, string>, withScope = true): Promise<Tokens> {
   const res = await call(f, TOKEN_URL, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, scope: SCOPES, ...params }),
+    body: new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, ...(withScope ? { scope: SCOPES } : {}), ...params }),
   });
   if (!res.ok) throw await failure(res);
   const j = (await res.json()) as { access_token?: unknown; refresh_token?: unknown };
@@ -147,7 +148,9 @@ async function tokenRequest(f: FetchLike, c: Credentials, params: Record<string,
 
 /** Microsoft replaces the refresh token on each use: the caller must save `refreshToken` before doing anything else. */
 export const refreshTokens = (f: FetchLike, c: Credentials, refreshToken: string) =>
-  tokenRequest(f, c, { grant_type: "refresh_token", refresh_token: refreshToken });
+  // No `scope` on a refresh: Microsoft then answers with what was granted at connect. Asking for `Tasks.ReadWrite`
+  // from a connection made before it was added would be refused, and would take the calendar down with it.
+  tokenRequest(f, c, { grant_type: "refresh_token", refresh_token: refreshToken }, false);
 
 export const exchangeCode = (f: FetchLike, c: Credentials, code: string, redirectUri: string) =>
   tokenRequest(f, c, { grant_type: "authorization_code", code, redirect_uri: redirectUri });
@@ -201,6 +204,59 @@ export async function updateEvent(f: FetchLike, accessToken: string, eventId: st
 /** Deletes an event; one already gone (404) is the same as deleted. */
 export async function deleteEvent(f: FetchLike, accessToken: string, eventId: string): Promise<void> {
   const res = await call(f, `${GRAPH}/me/events/${encodeURIComponent(eventId)}`, { method: "DELETE", headers: authed(accessToken) });
+  if (res.status === 404) return;
+  if (!res.ok) throw await failure(res);
+}
+
+// --- Microsoft To Do (routines): a list per app, a task per routine. ---
+
+/** The first reminder of a routine's series: a routine has no time of day, so it is the morning. */
+export const REMINDER_TIME = "08:00:00";
+
+/**
+ * A routine as a To Do task: due on the first day of its repeat, repeating by the pattern a calendar
+ * event would use, with a reminder that morning. `recurrence: null` on an update clears a repeat; a
+ * create has nothing to clear.
+ */
+export function toGraphTask(e: Upsert, creating = false): Record<string, unknown> {
+  const day = e.start.slice(0, 10);
+  return {
+    title: e.title,
+    body: { contentType: "text", content: e.notes ?? "" },
+    dueDateTime: { dateTime: `${day}T00:00:00`, timeZone: DENVER },
+    isReminderOn: true,
+    reminderDateTime: { dateTime: `${day}T${REMINDER_TIME}`, timeZone: DENVER },
+    ...(e.recurrence ? { recurrence: toGraphRecurrence(e.recurrence, e.start) } : creating ? {} : { recurrence: null }),
+  };
+}
+
+export async function createTodoList(f: FetchLike, accessToken: string, name: string): Promise<string> {
+  const res = await call(f, `${GRAPH}/me/todo/lists`, { method: "POST", headers: authed(accessToken, true), body: JSON.stringify({ displayName: name }) });
+  if (!res.ok) throw await failure(res);
+  return idOf(res);
+}
+
+export async function createTodoTask(f: FetchLike, accessToken: string, listId: string, body: Record<string, unknown>): Promise<string> {
+  const res = await call(f, `${GRAPH}/me/todo/lists/${encodeURIComponent(listId)}/tasks`, { method: "POST", headers: authed(accessToken, true), body: JSON.stringify(body) });
+  if (!res.ok) throw await failure(res);
+  return idOf(res);
+}
+
+/** Updates a task in place; false when Graph no longer has it (a 404), so the caller can create it again. */
+export async function updateTodoTask(f: FetchLike, accessToken: string, listId: string, taskId: string, body: Record<string, unknown>): Promise<boolean> {
+  const res = await call(f, `${GRAPH}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`, {
+    method: "PATCH",
+    headers: authed(accessToken, true),
+    body: JSON.stringify(body),
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) throw await failure(res);
+  return true;
+}
+
+/** Deletes a task; one already gone (404) is the same as deleted. */
+export async function deleteTodoTask(f: FetchLike, accessToken: string, listId: string, taskId: string): Promise<void> {
+  const res = await call(f, `${GRAPH}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE", headers: authed(accessToken) });
   if (res.status === 404) return;
   if (!res.ok) throw await failure(res);
 }

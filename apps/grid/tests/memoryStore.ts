@@ -12,6 +12,8 @@ export function memoryStore(opts: { token?: string | null; locked?: boolean } = 
     outbox: [] as (OutboxRow & { sent_at: string | null })[],
     calendars: new Map<string, string>(),
     events: new Map<string, string>(),
+    taskLists: new Map<string, string>(),
+    tasks: new Map<string, { graph_id: string; list_id: string }>(),
     tokenSaves: [] as string[],
     seq: 0,
   };
@@ -62,6 +64,24 @@ export function memoryStore(opts: { token?: string | null; locked?: boolean } = 
     },
     async dropEventId(app, src) {
       s.events.delete(`${app}/${src}`);
+    },
+    async getTaskListId(app) {
+      return s.taskLists.get(app) ?? null;
+    },
+    async saveTaskListId(app, id) {
+      s.taskLists.set(app, id);
+    },
+    async dropTaskListId(app) {
+      s.taskLists.delete(app);
+    },
+    async getTask(app, src) {
+      return s.tasks.get(`${app}/${src}`) ?? null;
+    },
+    async saveTask(app, src, id, listId) {
+      s.tasks.set(`${app}/${src}`, { graph_id: id, list_id: listId });
+    },
+    async dropTask(app, src) {
+      s.tasks.delete(`${app}/${src}`);
     },
     async status(): Promise<Status> {
       const unsent = s.outbox.filter((r) => r.sent_at === null);

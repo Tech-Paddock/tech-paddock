@@ -7,14 +7,20 @@ import { sendCalendarEvent, type CalendarEvent } from "./calendar-client";
  * the calendar module directly, so nothing here changes when the route moves.
  *
  * - **`source_id` is the row's own id**, so a resend updates the same event.
- * - **Routines** are all-day events repeating weekly on their weekdays (they
- *   have no time of day yet); retiring one deletes its event.
+ * - **Routines** go to Microsoft To Do, not the calendar (#82): a weekly repeating task
+ *   with a reminder on their weekdays (they have no time of day yet). Their `source_id` is
+ *   `todo:<row id>`, which is how the calendar route tells a task from an event through the
+ *   stamped client. Retiring one deletes its task. A routine that was ever an event has it
+ *   deleted on its next send.
  * - **Tasks with a due date** are all-day events on that day; a task ticked
  *   done, or with its date cleared, has its event deleted.
  * - **It never throws and never fails a save**: a calendar that is down only
  *   means the event waits for the next send or the backfill.
  */
 export const APP = "grid";
+
+/** The prefix that sends a `source_id` to To Do (`TODO_PREFIX` in `lib/calendar/validate.ts`); written out so this file stays free of the calendar module. */
+export const TODO = "todo:";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
@@ -34,7 +40,7 @@ export function routineEvent(r: { id: string; name: string; weekdays: number[] }
   for (let i = 0; i < 7 && !r.weekdays.includes(weekdayOf(start)); i++) start = addDays(start, 1);
   return {
     app: APP,
-    source_id: r.id,
+    source_id: `${TODO}${r.id}`,
     op: "upsert",
     title: r.name,
     start,
@@ -44,7 +50,7 @@ export function routineEvent(r: { id: string; name: string; weekdays: number[] }
 }
 
 export function routineGone(id: string): CalendarEvent {
-  return { app: APP, source_id: id, op: "delete" };
+  return { app: APP, source_id: `${TODO}${id}`, op: "delete" };
 }
 
 /** A task's event: on its due day while it is open and dated, otherwise none (a delete). */

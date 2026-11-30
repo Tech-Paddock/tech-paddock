@@ -243,3 +243,137 @@ describe("flush: pushing the outbox to Outlook", () => {
     });
   });
 });
+
+describe("flush: routines go to Microsoft To Do (#82)", () => {
+  const G = "https://graph.microsoft.com/v1.0";
+  const routine = (extra: Record<string, unknown> = {}) =>
+    parseCalendarEvent({
+      app: "grid",
+      source_id: "todo:r1",
+      op: "upsert",
+      title: "Stretch",
+      start: "2026-12-01",
+      all_day: true,
+      recurrence: { freq: "weekly", days_of_week: ["tuesday", "thursday"] },
+      ...extra,
+    });
+  const urls = (g: ReturnType<typeof fakeGraph>) => graphCalls(g).map((c) => `${c.method} ${c.url.replace(G, "")}`);
+
+  it("makes the app's To Do list once and a recurring task with a reminder, and never touches the calendar", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    const g = fakeGraph();
+    const r = await run(m, g);
+    expect(r).toMatchObject({ sent: 1, unsent: 0, error: null });
+    expect(urls(g)).toEqual(["POST /me/todo/lists", "POST /me/todo/lists/graph-1/tasks"]);
+    expect(graphCalls(g)[0].body).toEqual({ displayName: "Grid" });
+    expect(graphCalls(g)[1].body).toEqual({
+      title: "Stretch",
+      body: { contentType: "text", content: "" },
+      dueDateTime: { dateTime: "2026-12-01T00:00:00", timeZone: "Mountain Standard Time" },
+      isReminderOn: true,
+      reminderDateTime: { dateTime: "2026-12-01T08:00:00", timeZone: "Mountain Standard Time" },
+      recurrence: {
+        pattern: { type: "weekly", interval: 1, daysOfWeek: ["tuesday", "thursday"], firstDayOfWeek: "sunday" },
+        range: { type: "noEnd", startDate: "2026-12-01" },
+      },
+    });
+    expect(m.s.taskLists.get("grid")).toBe("graph-1");
+    expect(m.s.tasks.get("grid/todo:r1")).toEqual({ graph_id: "graph-2", list_id: "graph-1" });
+    expect(m.s.calendars.size).toBe(0);
+    expect(m.s.events.size).toBe(0);
+  });
+
+  it("a second routine reuses the list; sending one again updates its task in place", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    await m.add(routine({ source_id: "todo:r2", title: "Walk" }));
+    await run(m, fakeGraph());
+    await m.add(routine({ title: "Stretch more" }));
+    const g = fakeGraph();
+    await run(m, g);
+    expect(urls(g)).toEqual(["PATCH /me/todo/lists/graph-1/tasks/graph-2"]);
+    expect(graphCalls(g)[0].body).toMatchObject({ title: "Stretch more" });
+  });
+
+  it("an update whose task is gone from To Do (404) creates it again in the same list", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    await run(m, fakeGraph());
+    await m.add(routine());
+    const g = fakeGraph((c) => (c.method === "PATCH" ? { status: 404, body: { error: { code: "ErrorItemNotFound" } } } : undefined));
+    await run(m, g);
+    expect(urls(g)).toEqual(["PATCH /me/todo/lists/graph-1/tasks/graph-2", "POST /me/todo/lists/graph-1/tasks"]);
+  });
+
+  it("a list deleted in To Do is forgotten on the 404, and made again by the next flush", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    const dead = fakeGraph((c) => (c.method === "POST" && c.url.endsWith("/tasks") ? { status: 404, body: { error: { code: "ErrorItemNotFound" } } } : undefined));
+    const r = await run(m, dead);
+    expect(r.unsent).toBe(1);
+    expect(m.s.taskLists.size).toBe(0);
+    const g = fakeGraph();
+    await run(m, g);
+    expect(urls(g)[0]).toBe("POST /me/todo/lists");
+  });
+
+  it("retiring deletes the task and forgets it; one already gone is fine", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    await run(m, fakeGraph());
+    await m.add(del("grid", "todo:r1"));
+    const g = fakeGraph();
+    await run(m, g);
+    expect(urls(g)).toEqual(["DELETE /me/todo/lists/graph-1/tasks/graph-2"]);
+    expect(m.s.tasks.size).toBe(0);
+    await m.add(del("grid", "todo:r1"));
+    const g2 = fakeGraph();
+    expect((await run(m, g2)).sent).toBe(1);
+    expect(graphCalls(g2)).toEqual([]);
+  });
+
+  it("a routine that is already a calendar event has the event deleted on its next send, on an upsert and on a delete", async () => {
+    const m = memoryStore();
+    m.s.events.set("grid/r1", "old-event");
+    m.s.events.set("grid/r2", "old-event-2");
+    await m.add(routine());
+    await m.add(del("grid", "todo:r2"));
+    const g = fakeGraph();
+    await run(m, g);
+    expect(urls(g)).toEqual(expect.arrayContaining(["DELETE /me/events/old-event", "DELETE /me/events/old-event-2", "POST /me/todo/lists/graph-1/tasks"]));
+    expect(m.s.events.size).toBe(0);
+  });
+
+  it("a calendar event and a routine in one flush go to their own places", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    await m.add(ev({ app: "grid", source_id: "t1", title: "Pay", all_day: true, start: "2026-12-03" }));
+    const g = fakeGraph();
+    const r = await run(m, g);
+    expect(r.sent).toBe(2);
+    expect(urls(g)).toEqual(expect.arrayContaining(["POST /me/todo/lists", "POST /me/calendars"]));
+  });
+
+  it("without the Tasks.ReadWrite grant (403) the routine stays in the outbox with a plain code, and the calendar still flows", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    await m.add(ev({ app: "grid", source_id: "t1", title: "Pay", all_day: true, start: "2026-12-03" }));
+    const g = fakeGraph((c) => (c.url.includes("/todo/") ? { status: 403, body: { error: { code: "ErrorAccessDenied", message: "Stretch" } } } : undefined));
+    const r = await run(m, g);
+    expect(r).toMatchObject({ sent: 1, unsent: 1, error: "graph 403 tasks_scope_missing" });
+    expect(m.s.outbox[0]).toMatchObject({ sent_at: null, error: "graph 403 tasks_scope_missing" });
+    expect(JSON.stringify(m.s.outbox)).not.toContain("ErrorAccessDenied");
+    expect(m.s.tasks.size).toBe(0);
+    // Once granted, the next flush sends it.
+    expect((await run(m, fakeGraph())).unsent).toBe(0);
+  });
+
+  it("a refresh does not ask for a scope, so a connection made before Tasks.ReadWrite still refreshes", async () => {
+    const m = memoryStore();
+    await m.add(routine());
+    const g = fakeGraph();
+    await run(m, g);
+    expect(g.calls[0].body).not.toHaveProperty("scope");
+  });
+});

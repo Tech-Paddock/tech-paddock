@@ -76,10 +76,10 @@ describe("recurrence to patternedRecurrence", () => {
 });
 
 describe("the Graph calls", () => {
-  it("authorizes against the consumers endpoint with the two scopes and the state", () => {
+  it("authorizes against the consumers endpoint with the three scopes and the state", () => {
     const u = new URL(authorizeUrl({ clientId: "cid", clientSecret: "s" }, "https://grid.example/api/calendar/callback", "st"));
     expect(u.pathname).toBe("/consumers/oauth2/v2.0/authorize");
-    expect(u.searchParams.get("scope")).toBe("Calendars.ReadWrite offline_access");
+    expect(u.searchParams.get("scope")).toBe("Calendars.ReadWrite Tasks.ReadWrite offline_access");
     expect(u.searchParams.get("state")).toBe("st");
     expect(u.searchParams.get("client_id")).toBe("cid");
     expect(u.toString()).not.toContain("secret");

@@ -44,6 +44,14 @@ export interface Store {
   getEventId(app: string, sourceId: string): Promise<string | null>;
   saveEventId(app: string, sourceId: string, graphId: string): Promise<void>;
   dropEventId(app: string, sourceId: string): Promise<void>;
+  /** The To Do list made for an app (routines), so one is never made twice. */
+  getTaskListId(app: string): Promise<string | null>;
+  saveTaskListId(app: string, graphId: string): Promise<void>;
+  dropTaskListId(app: string): Promise<void>;
+  /** (app, source_id) to the To Do task and the list it sits in. */
+  getTask(app: string, sourceId: string): Promise<{ graph_id: string; list_id: string } | null>;
+  saveTask(app: string, sourceId: string, graphId: string, listId: string): Promise<void>;
+  dropTask(app: string, sourceId: string): Promise<void>;
   status(): Promise<Status>;
 }
 
@@ -150,6 +158,34 @@ export function supabaseStore(db: Client = getCalendarClient(), now: () => Date 
     },
     async dropEventId(app, sourceId) {
       const { error } = await db.from("events").delete().eq("app", app).eq("source_id", sourceId);
+      check(error);
+    },
+
+    async getTaskListId(app) {
+      const { data, error } = await db.from("task_lists").select("graph_id").eq("app", app).maybeSingle();
+      check(error);
+      return (data?.graph_id as string | undefined) ?? null;
+    },
+    async saveTaskListId(app, graphId) {
+      const { error } = await db.from("task_lists").upsert({ app, graph_id: graphId });
+      check(error);
+    },
+    async dropTaskListId(app) {
+      const { error } = await db.from("task_lists").delete().eq("app", app);
+      check(error);
+    },
+
+    async getTask(app, sourceId) {
+      const { data, error } = await db.from("tasks").select("graph_id,list_id").eq("app", app).eq("source_id", sourceId).maybeSingle();
+      check(error);
+      return data ? { graph_id: data.graph_id as string, list_id: data.list_id as string } : null;
+    },
+    async saveTask(app, sourceId, graphId, listId) {
+      const { error } = await db.from("tasks").upsert({ app, source_id: sourceId, graph_id: graphId, list_id: listId, updated_at: now().toISOString() });
+      check(error);
+    },
+    async dropTask(app, sourceId) {
+      const { error } = await db.from("tasks").delete().eq("app", app).eq("source_id", sourceId);
       check(error);
     },
 

@@ -61,14 +61,14 @@ describe("the migrations", () => {
   const files = readdirSync(join(REPO, "supabase/migrations")).filter((n) => /calendar/.test(n)).sort();
   const sql = files.map((n) => readFileSync(join(REPO, "supabase/migrations", n), "utf8")).join("\n");
 
-  it("are the create then the grants, additive", () => {
-    expect(files.map((n) => n.replace(/^\d+_/, ""))).toEqual(["create_calendar_schema.sql", "grant_calendar_schema_usage.sql"]);
+  it("are the create, the grants, then the To Do tables (#82), additive", () => {
+    expect(files.map((n) => n.replace(/^\d+_/, ""))).toEqual(["create_calendar_schema.sql", "grant_calendar_schema_usage.sql", "calendar_todo_tasks.sql"]);
     expect(sql).not.toMatch(/\bdrop\b|\bdelete from\b|\btruncate\b/i);
   });
 
   it("every table has RLS enabled and there is not one policy", () => {
     const tables = [...sql.matchAll(/create table calendar\.(\w+)/g)].map((m) => m[1]);
-    expect(tables.sort()).toEqual(["calendars", "connection", "events", "outbox"]);
+    expect(tables.sort()).toEqual(["calendars", "connection", "events", "outbox", "task_lists", "tasks"]);
     for (const t of tables) expect(sql).toContain(`alter table calendar.${t} enable row level security`);
     expect(sql).not.toMatch(/create policy/i);
   });
@@ -81,5 +81,26 @@ describe("the migrations", () => {
 
   it("config.toml exposes the schema to the local API", () => {
     expect(readFileSync(join(REPO, "supabase/config.toml"), "utf8")).toMatch(/^schemas = \[.*"calendar".*\]/m);
+  });
+});
+
+describe("the To Do tables (#82)", () => {
+  const sql = readFileSync(join(REPO, "supabase/migrations/20261130220000_calendar_todo_tasks.sql"), "utf8").replace(/--.*$/gm, "");
+
+  it("is additive: two new tables, RLS on, no policy, nothing dropped, granted to the API roles", () => {
+    expect([...sql.matchAll(/create table calendar\.(\w+)/g)].map((m) => m[1]).sort()).toEqual(["task_lists", "tasks"]);
+    for (const t of ["task_lists", "tasks"]) expect(sql).toContain(`alter table calendar.${t} enable row level security`);
+    expect(sql).not.toMatch(/create policy|\bdrop\b|\bdelete from\b|\btruncate\b|alter table calendar\.(outbox|events|calendars|connection)/i);
+    expect(sql).toMatch(/grant all on calendar\.task_lists, calendar\.tasks to anon, authenticated, service_role/);
+  });
+
+  it("the store maps a task by (app, source_id) and keeps its list", async () => {
+    const { db, calls } = fakeDb(() => ({ data: { graph_id: "t1", list_id: "l1" } }));
+    const store = supabaseStore(db, () => new Date("2026-11-30T12:00:00Z"));
+    expect(await store.getTask("grid", "todo:r1")).toEqual({ graph_id: "t1", list_id: "l1" });
+    await store.saveTask("grid", "todo:r1", "t1", "l1");
+    expect(calls.map((c) => c.table)).toEqual(["tasks", "tasks"]);
+    const row = calls[1].ops.find(([n]) => n === "upsert")![1][0] as Record<string, unknown>;
+    expect(row).toMatchObject({ app: "grid", source_id: "todo:r1", graph_id: "t1", list_id: "l1" });
   });
 });
