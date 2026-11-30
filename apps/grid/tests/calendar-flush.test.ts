@@ -252,8 +252,7 @@ describe("flush: routines go to Microsoft To Do (#82)", () => {
       source_id: "todo:r1",
       op: "upsert",
       title: "Stretch",
-      start: "2026-12-01",
-      all_day: true,
+      start: "2026-12-01T12:00",
       recurrence: { freq: "weekly", days_of_week: ["tuesday", "thursday"] },
       ...extra,
     });
@@ -272,7 +271,7 @@ describe("flush: routines go to Microsoft To Do (#82)", () => {
       body: { contentType: "text", content: "" },
       dueDateTime: { dateTime: "2026-12-01T00:00:00", timeZone: "Mountain Standard Time" },
       isReminderOn: true,
-      reminderDateTime: { dateTime: "2026-12-01T08:00:00", timeZone: "Mountain Standard Time" },
+      reminderDateTime: { dateTime: "2026-12-01T12:00:00", timeZone: "Mountain Standard Time" },
       recurrence: {
         pattern: { type: "weekly", interval: 1, daysOfWeek: ["tuesday", "thursday"], firstDayOfWeek: "sunday" },
         range: { type: "noEnd", startDate: "2026-12-01" },
@@ -282,6 +281,27 @@ describe("flush: routines go to Microsoft To Do (#82)", () => {
     expect(m.s.tasks.get("grid/todo:r1")).toEqual({ graph_id: "graph-2", list_id: "graph-1" });
     expect(m.s.calendars.size).toBe(0);
     expect(m.s.events.size).toBe(0);
+  });
+
+  it("the reminder is at the routine's own time; changing it updates the task in place", async () => {
+    const m = memoryStore();
+    await m.add(routine({ start: "2026-12-01T07:45" }));
+    const g = fakeGraph();
+    await run(m, g);
+    expect(graphCalls(g)[1].body).toMatchObject({ reminderDateTime: { dateTime: "2026-12-01T07:45:00" }, dueDateTime: { dateTime: "2026-12-01T00:00:00" } });
+    await m.add(routine({ start: "2026-12-01T18:30" }));
+    const g2 = fakeGraph();
+    await run(m, g2);
+    expect(urls(g2)).toEqual(["PATCH /me/todo/lists/graph-1/tasks/graph-2"]);
+    expect(graphCalls(g2)[0].body).toMatchObject({ reminderDateTime: { dateTime: "2026-12-01T18:30:00" } });
+  });
+
+  it("an all-day todo: send with no time of day reminds at noon", async () => {
+    const m = memoryStore();
+    await m.add(routine({ start: "2026-12-01", all_day: true }));
+    const g = fakeGraph();
+    await run(m, g);
+    expect(graphCalls(g)[1].body).toMatchObject({ reminderDateTime: { dateTime: "2026-12-01T12:00:00" } });
   });
 
   it("a second routine reuses the list; sending one again updates its task in place", async () => {

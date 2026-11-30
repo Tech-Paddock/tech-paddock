@@ -31,7 +31,9 @@ probe it.
   them: a known v1 gap. There is no delete.
 - **Routines:** a name and weekdays (0 Sunday to 6, `getUTCDay` of the day string). One `routine_ticks` row per
   routine per day; unticking deletes it. Today shows the ones whose weekdays include the day. Retire (set
-  `archived_at`, never delete) is on `/more`.
+  `archived_at`, never delete) is on `/more`. **Each routine has a reminder time** (`remind_at`, Denver wall-clock,
+  default 12:00; #82): a time input on the add form and one beside each routine on `/more`, which saves at once
+  (`op: "remind"`) and updates the To Do task in place. A routine that predates the column reads as noon.
 - **Journal is append-only** (RULES.md, Never 1), in three places: the route exports `POST` only and has one op,
   `save`; `lib/db.ts` only upserts with ignore-duplicates; and the table's trigger
   (`journal_is_append_only`) raises on any UPDATE or DELETE for every role. An entry is the rows sharing an
@@ -59,8 +61,9 @@ probe it.
 - **`/api/health`** is signed in only (behind the gate) and reads one `grid.tasks` id: it fails as a permissions error
   when `grid` is missing from the dashboard's exposed-schemas list, which is the step that gets missed.
 - **Database:** schema `grid`, the tables (`tasks`, `routines`, `routine_ticks`, `journal_versions`,
-  `meditation_sessions`, `goals`, `lists`, `list_items`), RLS on and no policies, in two migrations:
-  `create_grid_schema` then `grant_grid_schema_usage` (additive). The server uses the service role only;
+  `meditation_sessions`, `goals`, `lists`, `list_items`), RLS on and no policies, in three migrations:
+  `create_grid_schema`, `grant_grid_schema_usage`, then `grid_routine_remind_at` (`routines.remind_at time not null
+  default '12:00'`, additive; the default keeps "noon" in one place, so there is no null to interpret). The server uses the service role only;
   `lib/supabase.ts` pins `grid`. `supabase/config.toml` lists `grid`.
 - **No model** (Never 3): nothing imports one and there is no `lib/models.ts`; a test checks.
 - **The household calendar** (#66, epic #65; contract in RULES.md, "Calendar contract"). Grid hosts the one Outlook
@@ -109,17 +112,22 @@ probe it.
     * **Backfill:** `POST /api/backfill/calendar` (behind the gate) sends every live routine (to To Do) and open dated task, sequentially,
       answering counts only. Safe to run twice. From the signed-in browser's console: `fetch("/api/backfill/calendar", {method: "POST"}).then(r => r.json())`.
     * The send goes to `CALENDAR_BASE_URL` (Grid itself today) over HTTP with the caller's `paddock_session`, as every app does.
-  * **Routines are To Do tasks (#82).** `routineEvent` still builds a weekly all-day upsert on the routine's weekdays
-    (starting on the first of them on or after the Denver day of the send; Grid keeps no earlier date), but its
+  * **Routines are To Do tasks (#82).** `routineEvent` builds a weekly upsert on the routine's weekdays, **timed at its
+    reminder time** (the start's time of day is all To Do reads of it; the end is unused), starting on the first of
+    the weekdays on or after the Denver day of the send (Grid keeps no earlier date). Its
     `source_id` is `todo:<row id>`. The stamped `CalendarEvent` has no field for a kind, so **the `todo:` prefix is how a
     caller asks for a task** (`TODO_PREFIX`/`isTodo` in `lib/calendar/validate.ts`; `lib/calendar-map.ts` repeats the
     literal). No `packages/shared` change; the route, body and answers are the contract's. Retire sends `delete` of
     `todo:<id>`; a tick sends nothing. In the flush (`sendTodo`, `lib/calendar/flush.ts`):
     * One To Do list per app, named like the calendar ("Grid"), made once and remembered in `task_lists`. A task is
       `POST /me/todo/lists/{list}/tasks` with the title, `dueDateTime` the first day, `isReminderOn` and a
-      `reminderDateTime` at 08:00 that day (`REMINDER_TIME`: a routine has no time of day), and the contract's weekly
+      `reminderDateTime` at the routine's time on that day (an all-day `todo:` send has no time and gets noon,
+      `REMINDER_TIME`), and the contract's weekly
       `recurrence` as Graph's `patternedRecurrence`; a second send PATCHes it; a 404 on the PATCH or on the list makes
       them again; retire DELETEs it (a 404 is fine). Times are in `Mountain Standard Time`, as events are.
+    * **Changing the time** sends the routine again (`POST /api/routines` `remind`, read back, then the same send), which
+      PATCHes the task. Graph moves the reminder on the series' first day; whether To Do re-times the later occurrences
+      is not proven from here.
     * **A routine that was ever a calendar event** has that event deleted on its next send, upsert or delete, by looking up
       the bare id in `calendar.events`. None exist in production today.
     * **No `transactionId` on a task** (To Do has none): a create that dies after Graph made it, then retried, can leave a
@@ -134,7 +142,7 @@ probe it.
     * **Not proven from here (fake `fetch` only):** that To Do accepts `recurrence` on a task whose `dueDateTime` is set the
       way it is here (Microsoft's reference lists `recurrence` and `reminderDateTime` for personal accounts with
       `Tasks.ReadWrite` but is silent on what a recurring task requires; `dueDateTime` is sent because the To Do apps need
-      one), the Windows zone name in `dateTimeTimeZone`, and that a no-scope refresh keeps the refresh token. The first real
+      one), that a `reminderDateTime` after the due day's start is accepted for a due date at midnight, the Windows zone name in `dateTimeTimeZone`, and that a no-scope refresh keeps the refresh token. The first real
       routine is the owner's check; read the outbox error on `/more` if it fails.
   * Lando's own events are #67; not here.
   * **The week read (#74):** `GET /api/calendar/week?start=` (`app/api/calendar/week/route.ts`, `lib/calendar/week.ts`;
@@ -155,6 +163,13 @@ probe it.
       refuses fails the whole week (502) rather than dropping out.
 
 ## Traps
+
+- **Grid names a calendar only when it creates it** (`calendarName(app)`, "Lando", "Pit Row"; the same for a To Do list).
+  A calendar renamed in Outlook (the owner renamed "Lando" to "Lando schedule") keeps its new name, because the id is
+  what is stored; but if it is deleted in Outlook, the next send makes it again under the old name.
+- **The routine time input is a native `<input type="time">`** (neither Lando nor Grid had one; copied locally in
+  `app/Routines.tsx`, `TimeField`). jsdom proves only the value sent; the picker itself is phone-only behaviour and is
+  the owner's check on a phone.
 
 - **The gate file, `tests/gate.test.ts` and the stamped files are copies.** Never edit them here
   (`node scripts/stamp-shared.mjs`); `proxy.ts` is byte-for-byte the other apps'.

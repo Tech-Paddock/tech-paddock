@@ -210,22 +210,24 @@ export async function deleteEvent(f: FetchLike, accessToken: string, eventId: st
 
 // --- Microsoft To Do (routines): a list per app, a task per routine. ---
 
-/** The first reminder of a routine's series: a routine has no time of day, so it is the morning. */
-export const REMINDER_TIME = "08:00:00";
+/** The reminder time of a To Do item whose start has no time of day (an all-day `todo:` send): noon, as a routine's own default. */
+export const REMINDER_TIME = "12:00:00";
 
 /**
  * A routine as a To Do task: due on the first day of its repeat, repeating by the pattern a calendar
- * event would use, with a reminder that morning. `recurrence: null` on an update clears a repeat; a
+ * event would use, with a reminder at the start's time of day. `recurrence: null` on an update clears a repeat; a
  * create has nothing to clear.
  */
 export function toGraphTask(e: Upsert, creating = false): Record<string, unknown> {
   const day = e.start.slice(0, 10);
+  // A routine's start is "YYYY-MM-DDTHH:mm:ss": its time of day is the reminder time.
+  const time = e.all_day ? REMINDER_TIME : e.start.slice(11, 19);
   return {
     title: e.title,
     body: { contentType: "text", content: e.notes ?? "" },
     dueDateTime: { dateTime: `${day}T00:00:00`, timeZone: DENVER },
     isReminderOn: true,
-    reminderDateTime: { dateTime: `${day}T${REMINDER_TIME}`, timeZone: DENVER },
+    reminderDateTime: { dateTime: `${day}T${time}`, timeZone: DENVER },
     ...(e.recurrence ? { recurrence: toGraphRecurrence(e.recurrence, e.start) } : creating ? {} : { recurrence: null }),
   };
 }

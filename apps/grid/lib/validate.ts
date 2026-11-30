@@ -86,16 +86,35 @@ export function parseWeekdays(v: unknown): number[] {
   return [...new Set(days)].sort((a, b) => a - b);
 }
 
+/** A routine's reminder time, Denver wall-clock, "HH:mm". Noon unless the owner picks one. */
+export const DEFAULT_REMIND_AT = "12:00";
+const TIME = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
+
+/** "HH:mm" from a time of day as the browser's time input or Postgres writes it ("12:00" or "12:00:00"). */
+export function parseRemindAt(v: unknown): string {
+  if (typeof v !== "string" || !TIME.test(v)) throw new Invalid("The reminder time must be a time of day as HH:mm");
+  return v.slice(0, 5);
+}
+
 export type RoutineOp =
-  | { op: "add"; id: string; name: string; weekdays: number[] }
+  | { op: "add"; id: string; name: string; weekdays: number[]; remind_at: string }
+  | { op: "remind"; id: string; remind_at: string }
   | { op: "tick"; routine_id: string; day: string; ticked: boolean }
   | { op: "archive"; id: string };
 
 export function parseRoutine(body: unknown): RoutineOp {
   const b = obj(body);
-  switch (op(b, ["add", "tick", "archive"])) {
+  switch (op(b, ["add", "remind", "tick", "archive"])) {
     case "add":
-      return { op: "add", id: id(b.id, "id"), name: line(b.name, "Name", NAME_MAX), weekdays: parseWeekdays(b.weekdays) };
+      return {
+        op: "add",
+        id: id(b.id, "id"),
+        name: line(b.name, "Name", NAME_MAX),
+        weekdays: parseWeekdays(b.weekdays),
+        remind_at: b.remind_at == null ? DEFAULT_REMIND_AT : parseRemindAt(b.remind_at),
+      };
+    case "remind":
+      return { op: "remind", id: id(b.id, "id"), remind_at: parseRemindAt(b.remind_at) };
     case "tick":
       return { op: "tick", routine_id: id(b.routine_id, "routine_id"), day: day(b.day, "day"), ticked: bool(b.ticked, "ticked") };
     default:

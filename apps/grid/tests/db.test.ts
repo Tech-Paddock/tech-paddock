@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DbError, NotFound, readToday, writeGoal, writeJournal, writeMeditation, writeRoutine, writeTask } from "@/lib/db";
+import { DbError, NotFound, readMore, remindOf, readToday, writeGoal, writeJournal, writeMeditation, writeRoutine, writeTask } from "@/lib/db";
 import { fakeDb, has, type Call } from "./fakeDb";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -79,7 +79,7 @@ describe("writing", () => {
   it("creates on the browser's id and ignores a repeat (a retried save lands once)", async () => {
     const { db, calls } = fakeDb();
     await writeTask({ op: "add", id: A, title: "Sample", due_on: null }, db);
-    await writeRoutine({ op: "add", id: A, name: "Sample", weekdays: [1] }, db);
+    await writeRoutine({ op: "add", id: A, name: "Sample", weekdays: [1], remind_at: "12:00" }, db);
     await writeGoal({ op: "add", id: A, title: "Sample" }, db);
     await writeMeditation({ op: "log", id: A, day: DAY, planned_seconds: 60, elapsed_seconds: 60, finished: true }, db);
     for (const c of calls) {
@@ -105,6 +105,22 @@ describe("writing", () => {
     expect(has(calls[0], "delete")).toBe(true);
     expect(has(calls[0], "eq", "routine_id", A)).toBe(true);
     expect(has(calls[0], "eq", "day", DAY)).toBe(true);
+  });
+
+  it("a new reminder time updates that live routine only, and a missing one is a 404", async () => {
+    const { db, calls } = fakeDb(() => ({ data: [{ id: A }] }));
+    await writeRoutine({ op: "remind", id: A, remind_at: "18:30" }, db);
+    expect(calls[0].table).toBe("routines");
+    expect(calls[0].ops.find(([n]) => n === "update")![1][0]).toEqual({ remind_at: "18:30" });
+    expect(has(calls[0], "eq", "id", A)).toBe(true);
+    await expect(writeRoutine({ op: "remind", id: A, remind_at: "18:30" }, fakeDb(() => ({ data: [] })).db)).rejects.toBeInstanceOf(NotFound);
+  });
+
+  it("a reminder time reads as HH:mm, and a routine with none reads as noon", async () => {
+    expect(remindOf("07:45:00")).toBe("07:45");
+    expect(remindOf(null)).toBe("12:00");
+    const { db } = fakeDb((c) => (c.table === "routines" ? { data: [{ id: A, name: "Pills", weekdays: [1], remind_at: "21:05:00" }, { id: B, name: "Walk", weekdays: [2] }] } : { data: [] }));
+    expect((await readMore(db)).routines.map((r) => r.remind_at)).toEqual(["21:05", "12:00"]);
   });
 
   it("a change to something that does not exist is a 404, not a quiet success", async () => {

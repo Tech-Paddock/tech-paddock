@@ -13,7 +13,7 @@ export function POST(request: Request) {
       await sendQuietly(senderFor(req), routineGone(o.id));
       return;
     }
-    // Read back, so a retried add of a routine already retired does not bring its event back.
+    // Add or change of reminder time: read back, so a retried add of a routine already retired does not bring it back, and a new time updates the task in place.
     const routine = await readRoutineForCalendar(o.id);
     if (routine && !routine.archived_at) await sendQuietly(senderFor(req), routineEvent(routine));
   });

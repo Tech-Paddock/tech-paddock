@@ -7,7 +7,7 @@ import { sendCalendarEvent, type CalendarEvent } from "./calendar-client";
  * the calendar module directly, so nothing here changes when the route moves.
  *
  * - **`source_id` is the row's own id**, so a resend updates the same event.
- * - **Routines** go to Microsoft To Do, not the calendar (#82): a weekly repeating task
+ * - **Routines** (with the reminder time the owner set, noon by default) go to Microsoft To Do, not the calendar (#82): a weekly repeating task
  *   with a reminder on their weekdays (they have no time of day yet). Their `source_id` is
  *   `todo:<row id>`, which is how the calendar route tells a task from an event through the
  *   stamped client. Retiring one deletes its task. A routine that was ever an event has it
@@ -34,7 +34,7 @@ export function denverToday(now: Date = new Date()): string {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
-export function routineEvent(r: { id: string; name: string; weekdays: number[] }, today: string = denverToday()): CalendarEvent {
+export function routineEvent(r: { id: string; name: string; weekdays: number[]; remind_at?: string }, today: string = denverToday()): CalendarEvent {
   // The first day on or after today that the routine runs, so the series starts on one of its own weekdays.
   let start = today;
   for (let i = 0; i < 7 && !r.weekdays.includes(weekdayOf(start)); i++) start = addDays(start, 1);
@@ -43,8 +43,8 @@ export function routineEvent(r: { id: string; name: string; weekdays: number[] }
     source_id: `${TODO}${r.id}`,
     op: "upsert",
     title: r.name,
-    start,
-    all_day: true,
+    // A timed start: its time is the routine's reminder time, which is all To Do reads of it (the end is unused).
+    start: `${start}T${r.remind_at ?? "12:00"}`,
     recurrence: { freq: "weekly", days_of_week: [...r.weekdays].sort((a, b) => a - b).map((d) => DAY_NAMES[d]) },
   };
 }

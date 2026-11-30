@@ -1,7 +1,7 @@
 import { addDays, streakFrom, weekdayOf } from "./days";
 import { getServiceClient } from "./supabase";
 import type { GridList, JournalEntry, More, Today } from "./types";
-import type { GoalOp, JournalOp, ListOp, MeditationOp, RoutineOp, TaskOp } from "./validate";
+import { DEFAULT_REMIND_AT, type GoalOp, JournalOp, ListOp, MeditationOp, RoutineOp, TaskOp } from "./validate";
 
 /**
  * The only file that talks to the `grid` tables. Server-side only.
@@ -78,7 +78,7 @@ export async function readMore(db: Client = getServiceClient()): Promise<More> {
     db.from("goals").select("id,title,done_at").order("created_at").limit(500),
     db.from("lists").select("id,name").order("created_at").limit(200),
     db.from("list_items").select("id,list_id,text,done_at").order("created_at").limit(1000),
-    db.from("routines").select("id,name,weekdays").is("archived_at", null).order("created_at").limit(200),
+    db.from("routines").select("id,name,weekdays,remind_at").is("archived_at", null).order("created_at").limit(200),
   ]);
   for (const r of [goals, lists, items, routines]) check(r.error);
 
@@ -90,9 +90,12 @@ export async function readMore(db: Client = getServiceClient()): Promise<More> {
   return {
     goals: (goals.data ?? []).map((g) => ({ id: g.id as string, title: g.title as string, done: g.done_at != null })),
     lists: [...byList.values()],
-    routines: (routines.data ?? []) as More["routines"],
+    routines: (routines.data ?? []).map((r) => ({ id: r.id as string, name: r.name as string, weekdays: r.weekdays as number[], remind_at: remindOf(r.remind_at) })),
   };
 }
+
+/** Postgres answers a time as "12:00:00"; the app speaks "HH:mm", and a row with none reads as noon. */
+export const remindOf = (v: unknown): string => (typeof v === "string" && v.length >= 5 ? v.slice(0, 5) : DEFAULT_REMIND_AT);
 
 async function touched(q: PromiseLike<{ data: unknown[] | null; error: Failure }>) {
   const { data, error } = await q;
@@ -110,21 +113,22 @@ export async function readTask(id: string, db: Client = getServiceClient()) {
 }
 
 export async function readRoutineForCalendar(id: string, db: Client = getServiceClient()) {
-  const { data, error } = await db.from("routines").select("id,name,weekdays,archived_at").eq("id", id).limit(1);
+  const { data, error } = await db.from("routines").select("id,name,weekdays,remind_at,archived_at").eq("id", id).limit(1);
   check(error);
-  return ((data ?? [])[0] ?? null) as { id: string; name: string; weekdays: number[]; archived_at: string | null } | null;
+  const r = (data ?? [])[0];
+  return r ? ({ ...r, remind_at: remindOf(r.remind_at) } as { id: string; name: string; weekdays: number[]; remind_at: string; archived_at: string | null }) : null;
 }
 
 /** What the one-off calendar backfill sends: every live routine and every open dated task. */
 export async function readCalendarSources(db: Client = getServiceClient()) {
   const [routines, tasks] = await Promise.all([
-    db.from("routines").select("id,name,weekdays").is("archived_at", null).order("created_at").limit(1000),
+    db.from("routines").select("id,name,weekdays,remind_at").is("archived_at", null).order("created_at").limit(1000),
     db.from("tasks").select("id,title,due_on,done_on").is("done_on", null).not("due_on", "is", null).order("created_at").limit(1000),
   ]);
   check(routines.error);
   check(tasks.error);
   return {
-    routines: (routines.data ?? []) as { id: string; name: string; weekdays: number[] }[],
+    routines: (routines.data ?? []).map((r) => ({ id: r.id as string, name: r.name as string, weekdays: r.weekdays as number[], remind_at: remindOf(r.remind_at) })),
     tasks: (tasks.data ?? []) as CalendarTask[],
   };
 }
@@ -146,8 +150,11 @@ export async function writeRoutine(o: RoutineOp, db: Client = getServiceClient()
   if (o.op === "add") {
     const { error } = await db
       .from("routines")
-      .upsert({ id: o.id, name: o.name, weekdays: o.weekdays }, { onConflict: "id", ignoreDuplicates: true });
+      .upsert({ id: o.id, name: o.name, weekdays: o.weekdays, remind_at: o.remind_at }, { onConflict: "id", ignoreDuplicates: true });
     return check(error);
+  }
+  if (o.op === "remind") {
+    return touched(db.from("routines").update({ remind_at: o.remind_at }).eq("id", o.id).is("archived_at", null).select("id"));
   }
   if (o.op === "tick") {
     if (o.ticked) {

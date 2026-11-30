@@ -7,7 +7,7 @@ import type { GridList, More as MoreData } from "@/lib/types";
 import { uuid } from "@/lib/uuid";
 import CalendarStatus from "./CalendarStatus";
 import { NotSaved, useOutbox, type Send } from "./outbox";
-import { AddRoutine } from "./Routines";
+import { AddRoutine, RemindTime } from "./Routines";
 
 /**
  * Goals and lists, the same nouns one step out from Today (RULES.md, Surface),
@@ -174,6 +174,7 @@ export default function More() {
                         {r.weekdays.length === 7 ? "Every day" : r.weekdays.map((d) => WEEKDAY_LETTERS[d]).join(" ")}
                       </span>
                     </span>
+                    <RemindTime routine={r} send={send} />
                     <button
                       type="button"
                       onClick={() => void send(`Retire routine: ${r.name}`, "/api/routines", { op: "archive", id: r.id })}
