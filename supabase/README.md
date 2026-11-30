@@ -1,7 +1,7 @@
 # Supabase
 
 One project (`qyclakzsupyxgnqfgpiq`, `tech-paddock`) backs every app. Each tool has its own schema —
-`resume`, `coffee`, `health`, `cookbook`, `lando`, `grid`, `calendar` — never `public`. One
+`resume`, `coffee`, `health`, `cookbook`, `lando`, `grid`, `calendar`, `pitrow` — never `public`. One
 migration history, here at the repo root.
 
 ## Contracts
@@ -21,6 +21,8 @@ route, and the contract is written in the rules of the app that serves it:
   app by changing the address in `lib/calendar-client.ts` and pointing that app's client at it.
   The read side is `GET /api/calendar/week?start=YYYY-MM-DD` (the week's events from every calendar
   on the account, titles only, Denver wall-clock, from Graph, never cached), for Pit Row's week view.
+  Routines can go to Microsoft To Do instead of the calendar through the same route (a `source_id`
+  beginning `todo:`), kept in `calendar.task_lists` and `calendar.tasks`.
 
 A new contract, or a write path into another app's data, is the owner's call (CLAUDE.md).
 
