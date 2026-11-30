@@ -87,11 +87,15 @@ describe("Never 5: a logged secret or a lost body", () => {
 });
 
 describe("the grid schema", () => {
-  it("is two migrations, schema and tables first and grants second", () => {
-    expect(migrations).toHaveLength(2);
+  it("is schema and tables first, grants second, then the routine reminder column (#82)", () => {
+    expect(migrations).toHaveLength(3);
     expect(migrations[0]).toMatch(/create_grid_schema/);
     expect(migrations[1]).toMatch(/grant_grid_schema_usage/);
-    expect(migrations[0] < migrations[1]).toBe(true);
+    expect(migrations[2]).toMatch(/grid_routine_remind_at/);
+    expect([...migrations].sort()).toEqual(migrations);
+    // Additive: a nullable-free column with a constant default, nothing dropped.
+    expect(sql(migrations[2])).toMatch(/add column remind_at time not null default '12:00'/);
+    expect(sql(migrations[2])).not.toMatch(/\bdrop\b|\bdelete from\b|\btruncate\b/i);
   });
 
   it("every table has RLS on in the file that creates it, and no migration adds a policy", () => {

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ALL_WEEKDAYS, WEEKDAY_LETTERS, WEEKDAY_NAMES } from "@/lib/days";
 import type { Routine } from "@/lib/types";
 import { uuid } from "@/lib/uuid";
+import { DEFAULT_REMIND_AT } from "@/lib/validate";
 import type { Send } from "./outbox";
 
 function RoutineRow({ routine, day, send }: { routine: Routine; day: string; send: Send }) {
@@ -61,18 +62,45 @@ export function WeekdayPicker({ value, onChange }: { value: number[]; onChange: 
   );
 }
 
+/** A time of day input, native on a phone. Copied locally: neither Lando nor Grid had one. */
+export function TimeField({ label, value, onChange, className = "" }: { label: string; value: string; onChange: (v: string) => void; className?: string }) {
+  return (
+    <input
+      type="time"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={label}
+      required
+      className={`min-h-11 rounded-lg border border-line bg-paper px-3 outline-none focus:border-accent ${className}`}
+    />
+  );
+}
+
+/** One routine's reminder time on the second page; a change is saved at once and the To Do task is updated. */
+export function RemindTime({ routine, send }: { routine: { id: string; name: string; remind_at: string }; send: Send }) {
+  const [value, setValue] = useState(routine.remind_at);
+  function change(v: string) {
+    setValue(v);
+    // An empty value is a cleared picker, not a time: keep the last good one.
+    if (/^\d{2}:\d{2}$/.test(v) && v !== routine.remind_at) void send(`Reminder time for ${routine.name}`, "/api/routines", { op: "remind", id: routine.id, remind_at: v });
+  }
+  return <TimeField label={`Reminder time for ${routine.name}`} value={value} onChange={change} className="w-28" />;
+}
+
 export function AddRoutine({ send }: { send: Send }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [days, setDays] = useState<number[]>(ALL_WEEKDAYS);
+  const [remindAt, setRemindAt] = useState(DEFAULT_REMIND_AT);
 
   function add(e: React.FormEvent) {
     e.preventDefault();
     const n = name.trim();
-    if (!n || days.length === 0) return;
-    void send(`Add routine: ${n}`, "/api/routines", { op: "add", id: uuid(), name: n, weekdays: days });
+    if (!n || days.length === 0 || !remindAt) return;
+    void send(`Add routine: ${n}`, "/api/routines", { op: "add", id: uuid(), name: n, weekdays: days, remind_at: remindAt });
     setName("");
     setDays(ALL_WEEKDAYS);
+    setRemindAt(DEFAULT_REMIND_AT);
     setOpen(false);
   }
 
@@ -95,8 +123,12 @@ export function AddRoutine({ send }: { send: Send }) {
         className="min-h-11 rounded-lg border border-line bg-paper px-3 outline-none focus:border-accent"
       />
       <WeekdayPicker value={days} onChange={setDays} />
+      <label className="flex items-center gap-2 text-sm text-ink/70">
+        Remind me at
+        <TimeField label="Reminder time" value={remindAt} onChange={setRemindAt} />
+      </label>
       <div className="flex gap-2">
-        <button type="submit" disabled={!name.trim() || days.length === 0} className="min-h-11 rounded-lg bg-accent px-4 font-medium text-accent-ink disabled:opacity-50">
+        <button type="submit" disabled={!name.trim() || days.length === 0 || !remindAt} className="min-h-11 rounded-lg bg-accent px-4 font-medium text-accent-ink disabled:opacity-50">
           Save routine
         </button>
         <button type="button" onClick={() => setOpen(false)} className="min-h-11 px-3 text-ink/70 underline">

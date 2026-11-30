@@ -53,22 +53,25 @@ beforeEach(() => {
 });
 
 describe("the mapping", () => {
-  it("a routine is an all-day weekly event on its weekdays, starting on one of them", () => {
+  it("a routine is a weekly all-day item on its weekdays for To Do (a todo: id), starting on one of them", () => {
     // 2026-11-17 is a Tuesday (2); the routine runs Thursday and Saturday.
     const e = routineEvent({ id: ID, name: "Stretch", weekdays: [6, 4] }, "2026-11-17");
     expect(e).toEqual({
       app: "grid",
-      source_id: ID,
+      source_id: `todo:${ID}`,
       op: "upsert",
       title: "Stretch",
-      start: "2026-11-19",
-      all_day: true,
+      start: "2026-11-19T12:00",
       recurrence: { freq: "weekly", days_of_week: ["thursday", "saturday"] },
     });
   });
 
+  it("a routine's start carries its own reminder time", () => {
+    expect(routineEvent({ id: ID, name: "Pills", weekdays: [2], remind_at: "07:45" }, "2026-11-17")).toMatchObject({ start: "2026-11-17T07:45" });
+  });
+
   it("a routine that runs today starts today", () => {
-    expect(routineEvent({ id: ID, name: "x", weekdays: [2] }, "2026-11-17")).toMatchObject({ start: "2026-11-17" });
+    expect(routineEvent({ id: ID, name: "x", weekdays: [2] }, "2026-11-17")).toMatchObject({ start: "2026-11-17T12:00" });
   });
 
   it("a dated open task is an all-day event; done or undated is a delete", () => {
@@ -136,10 +139,17 @@ describe("POST /api/tasks", () => {
 });
 
 describe("POST /api/routines", () => {
-  it("sends a new routine as a repeating event", async () => {
+  it("sends a new routine as a repeating To Do item (todo: id)", async () => {
     h.routines.set(ID, { id: ID, name: "Stretch", weekdays: [1, 3], archived_at: null });
     await routinesRoute(post("/api/routines", { op: "add", id: ID, name: "Stretch", weekdays: [1, 3] }));
-    expect(h.sent).toEqual([expect.objectContaining({ op: "upsert", source_id: ID, recurrence: { freq: "weekly", days_of_week: ["monday", "wednesday"] } })]);
+    expect(h.sent).toEqual([expect.objectContaining({ op: "upsert", source_id: `todo:${ID}`, recurrence: { freq: "weekly", days_of_week: ["monday", "wednesday"] } })]);
+  });
+
+  it("changing the reminder time sends the routine again, with the new time", async () => {
+    h.routines.set(ID, { id: ID, name: "Stretch", weekdays: [1, 3], remind_at: "18:30", archived_at: null });
+    await routinesRoute(post("/api/routines", { op: "remind", id: ID, remind_at: "18:30" }));
+    expect(h.sent).toEqual([expect.objectContaining({ op: "upsert", source_id: `todo:${ID}`, start: expect.stringMatching(/T18:30$/) })]);
+    expect(h.writes).toEqual([{ op: "remind", id: ID, remind_at: "18:30" }]);
   });
 
   it("does not bring back the event of a routine already retired", async () => {
@@ -148,10 +158,10 @@ describe("POST /api/routines", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("retiring deletes the event, and a tick sends nothing", async () => {
+  it("retiring deletes the To Do task, and a tick sends nothing", async () => {
     await routinesRoute(post("/api/routines", { op: "archive", id: ID }));
     await routinesRoute(post("/api/routines", { op: "tick", routine_id: ID, day: "2026-11-17", ticked: true }));
-    expect(h.sent).toEqual([{ app: "grid", source_id: ID, op: "delete" }]);
+    expect(h.sent).toEqual([{ app: "grid", source_id: `todo:${ID}`, op: "delete" }]);
   });
 });
 

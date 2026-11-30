@@ -65,7 +65,18 @@ describe("routines", () => {
       id: A,
       name: "Stretch",
       weekdays: [1, 3, 5],
+      remind_at: "12:00",
     });
+  });
+
+  it("takes a reminder time of day, noon when none, and refuses anything that is not a time", () => {
+    expect(parseRoutine({ op: "add", id: A, name: "Stretch", weekdays: [1], remind_at: "07:45" })).toMatchObject({ remind_at: "07:45" });
+    expect(parseRoutine({ op: "add", id: A, name: "Stretch", weekdays: [1], remind_at: "21:05:00" })).toMatchObject({ remind_at: "21:05" });
+    expect(parseRoutine({ op: "remind", id: A, remind_at: "18:30" })).toEqual({ op: "remind", id: A, remind_at: "18:30" });
+    for (const bad of ["", "24:00", "7:45", "12:60", "noon", "12:00Z", 1200, null]) {
+      expect(() => parseRoutine({ op: "remind", id: A, remind_at: bad })).toThrow(Invalid);
+    }
+    expect(() => parseRoutine({ op: "add", id: A, name: "x", weekdays: [1], remind_at: "xx" })).toThrow(Invalid);
   });
 
   it("needs at least one weekday, all of them 0 to 6", () => {

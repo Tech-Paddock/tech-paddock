@@ -3,6 +3,11 @@ import {
   calendarName,
   createCalendar,
   createEvent,
+  createTodoList,
+  createTodoTask,
+  deleteTodoTask,
+  toGraphTask,
+  updateTodoTask,
   credentials,
   deleteEvent,
   refreshTokens,
@@ -12,7 +17,7 @@ import {
   type FetchLike,
 } from "./graph";
 import type { OutboxRow, Store } from "./store";
-import type { Upsert } from "./validate";
+import { TODO_PREFIX, isTodo, type Upsert } from "./validate";
 
 /**
  * The flush: send every unsent outbox row to Outlook, one calendar per app.
@@ -132,7 +137,58 @@ export async function flush(deps: FlushDeps): Promise<FlushResult> {
   return { busy: false, sent, unsent: (await store.unsent()).length, error };
 }
 
+/** The code on a row that To Do refused for permission; /more turns it into words. */
+export const TASKS_SCOPE_MISSING = "tasks_scope_missing";
+
+/**
+ * A routine (`todo:` id): a task in the app's To Do list, never a calendar event. A calendar event the
+ * same routine already has (from before #82) is deleted first, on an upsert as on a delete, so the
+ * calendar empties itself of routines on their next send. A To Do call Microsoft refuses for permission
+ * is the missing `Tasks.ReadWrite` grant (the Entra app's permission and one reconnect): it is kept as
+ * its own error, so the row waits in the outbox and /more says what to do.
+ */
+async function sendTodo(store: Store, f: FetchLike, access: string, r: OutboxRow) {
+  const raw = r.source_id.slice(TODO_PREFIX.length);
+  const legacy = await store.getEventId(r.app, raw);
+  if (legacy) {
+    await deleteEvent(f, access, legacy);
+    await store.dropEventId(r.app, raw);
+  }
+  try {
+    const existing = await store.getTask(r.app, r.source_id);
+    if (r.op === "delete") {
+      if (existing) {
+        await deleteTodoTask(f, access, existing.list_id, existing.graph_id);
+        await store.dropTask(r.app, r.source_id);
+      }
+      return;
+    }
+    const e = r.payload as Upsert;
+    if (existing && (await updateTodoTask(f, access, existing.list_id, existing.graph_id, toGraphTask(e)))) {
+      await store.saveTask(r.app, r.source_id, existing.graph_id, existing.list_id);
+      return;
+    }
+    let listId = await store.getTaskListId(r.app);
+    if (!listId) {
+      listId = await createTodoList(f, access, calendarName(r.app));
+      await store.saveTaskListId(r.app, listId);
+    }
+    try {
+      const id = await createTodoTask(f, access, listId, toGraphTask(e, true));
+      await store.saveTask(r.app, r.source_id, id, listId);
+    } catch (err) {
+      // The list was deleted in To Do: forget it, so the next flush makes it again.
+      if (err instanceof GraphError && err.status === 404) await store.dropTaskListId(r.app);
+      throw err;
+    }
+  } catch (err) {
+    if (err instanceof GraphError && (err.status === 401 || err.status === 403)) throw new GraphError(err.status, TASKS_SCOPE_MISSING);
+    throw err;
+  }
+}
+
 async function sendOne(store: Store, f: FetchLike, access: string, r: OutboxRow) {
+  if (isTodo(r.source_id)) return sendTodo(store, f, access, r);
   if (r.op === "delete") {
     const id = await store.getEventId(r.app, r.source_id);
     if (id) await deleteEvent(f, access, id);

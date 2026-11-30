@@ -18,6 +18,14 @@ export const SOURCE_ID_MAX = 200;
 export const DEFAULT_MINUTES = 60;
 export const INTERVAL_MAX = 99;
 
+/**
+ * A `source_id` that starts with this goes to Microsoft To Do, as a task in the app's list, instead of the
+ * calendar as an event (routines, #82). The caller's own id follows the prefix. The stamped client has no
+ * field for the kind, so the id carries it.
+ */
+export const TODO_PREFIX = "todo:";
+export const isTodo = (sourceId: string) => sourceId.startsWith(TODO_PREFIX);
+
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 

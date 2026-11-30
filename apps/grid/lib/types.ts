@@ -18,6 +18,6 @@ export type Today = {
 export type Goal = { id: string; title: string; done: boolean };
 export type ListItem = { id: string; text: string; done: boolean };
 export type GridList = { id: string; name: string; items: ListItem[] };
-export type RoutineRow = { id: string; name: string; weekdays: number[] };
+export type RoutineRow = { id: string; name: string; weekdays: number[]; remind_at: string };
 
 export type More = { goals: Goal[]; lists: GridList[]; routines: RoutineRow[] };
