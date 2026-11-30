@@ -85,7 +85,7 @@ describe("the migrations", () => {
 });
 
 describe("the To Do tables (#82)", () => {
-  const sql = readFileSync(join(REPO, "supabase/migrations/20261130220000_calendar_todo_tasks.sql"), "utf8").replace(/--.*$/gm, "");
+  const sql = readFileSync(join(REPO, "supabase/migrations/20261130202049_calendar_todo_tasks.sql"), "utf8").replace(/--.*$/gm, "");
 
   it("is additive: two new tables, RLS on, no policy, nothing dropped, granted to the API roles", () => {
     expect([...sql.matchAll(/create table calendar\.(\w+)/g)].map((m) => m[1]).sort()).toEqual(["task_lists", "tasks"]);
