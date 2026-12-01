@@ -131,9 +131,9 @@ it keeps `TEC-n` at the start of its title and answers to it.
   the cross-schema contracts and the new-schema steps.
 - **RLS on every table, zero policies.** Servers use the service role key.
 - **No secrets in the browser.** Supabase and Anthropic calls go through the app's server routes.
-  Every model call uses Claude Sonnet 5.5 (`claude-sonnet-5-5`) at effort `medium`, set once per
-  app in `lib/models.ts`. No app offers a model picker or effort dial. Changing either is the
-  owner's call and needs a test.
+  The model and effort for each AI feature are the owner's call: the TD asks when designing it, and
+  the issue records the answer. They are set in `lib/models.ts`, with a test. No app offers a model
+  picker or effort dial.
 - **One login across subdomains.** The session cookie is scoped to `.techpaddock.io`;
   `SESSION_SECRET` must be identical in every Vercel project. Apps send
   `frame-ancestors 'self' https://techpaddock.io https://*.techpaddock.io`.
